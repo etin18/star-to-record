@@ -1,10 +1,8 @@
-shots/
-node_modules/
-.DS_Store
+# 只放網頁本身和部署設定，其他一律不進 repo
+/*
+!/.github/
+!/.gitignore
+!/www/
 www/_local*
-scripts/*.local.*
-開發筆記*
-*.local.json
-*.xlsx
-*.xls
-*.csv
+.DS_Store
+*.local.*
