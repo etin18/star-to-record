@@ -375,7 +375,7 @@
   function todos(data, today) {
     const by = index(data);
     const thisMonth = monthOf(today);
-    const t = { unpaid: [], preorder: [], notArrived: [], feesUnpaid: [], sellUnpaid: [], notShipped: [], pending: [], notOrdered: [] };
+    const t = { unpaid: [], preorder: [], notArrived: [], feesUnpaid: [], sellUnpaid: [], notShipped: [], notPicked: [], pending: [], notOrdered: [] };
     const daysSince = (d) => { const t = new Date(d); return d && !isNaN(t) ? Math.max(0, Math.round((new Date(today) - t) / 86400000)) : null; };   // 日期不詳就沒有「等了幾天」
 
     (data.buys || []).forEach((buy) => {
@@ -405,12 +405,21 @@
       }
     });
 
+    const shippedKey = (x) => x.sell.shippedDate || '9999';   // 寄最久的排前面，沒記寄件日的排最後
     t.preorder.sort((a, b) => String(a.buy.expectedMonth).localeCompare(b.buy.expectedMonth));
 
     (data.sells || []).forEach((s) => {
       if (s.payMethod === '匯款' && !s.paidDate) t.sellUnpaid.push({ sell: s });
       if (s.shipStatus === '未寄' && (s.paidDate || s.payMethod === '取貨付款')) t.notShipped.push({ sell: s });
+      // 已寄出、買家還沒取貨：包裹放太久會被退回，所以列出寄出幾天。面交沒有取貨這一步
+      if (s.shipStatus === '已寄' && s.shipMethod !== '面交') {
+        const p = sellParts(s);
+        const due = s.payMethod === '取貨付款' ? p.amount : p.cod;   // 取貨時才會收到的錢
+        t.notPicked.push({ sell: s, days: daysSince(s.shippedDate), due });
+      }
     });
+
+    t.notPicked.sort((a, b) => shippedKey(a).localeCompare(shippedKey(b)));
 
     return t;
   }

@@ -165,6 +165,11 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
   await page.selectOption('[data-paycombo="buy"]', '匯款:a1');
   await page.click('[data-stage="paid"]');
   check('點「已付款」，付款日自動填今天', await page.evaluate(() => /^付款 /.test(document.querySelector('.stage-dates span').textContent.split(' · ').find((x) => x.startsWith('付款')) || '')));
+  check('回歸排在成員上面（先選團，再選那團的人）', await page.evaluate(() => !!(document.querySelector('[data-relcombo="0"]').compareDocumentPosition(document.querySelector('[data-members="0"]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  await page.selectOption('[data-relcombo="0"]', 'r:r3');
+  await page.click('[data-members="0"]');
+  check('回歸換成別團，成員名單跟著換成那一團', await page.evaluate(() => [...document.querySelectorAll('[data-member]')].map((b) => b.textContent).join() === '成員丁,成員戊'));
+  await page.click('[data-members="0"]');
   await page.selectOption('[data-relcombo="0"]', 'r:r1');
   await page.click('[data-members="0"]');
   await page.click('[data-member="0:m1"]');
@@ -648,8 +653,13 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
   await page6.locator('.item[data-act="sell"]').first().click();
   check('賣單詳細頁標題是賣了什麼', (await page6.textContent('.sheet-top h2')).includes('人形吊飾'));
   await page6.click('[data-quick="shipped"]');
+  await page6.evaluate((d) => { const s = window.__sl.state.data.sells[0]; window.__sl.put('sells', Object.assign({}, s, { shippedDate: d })); window.__sl.render(); }, iso(-3));
+  const group6 = (name) => page6.evaluate((n) => { const h = document.querySelector(`#view [data-todo-fold="${n}"]`); return h ? h.parentElement.innerText.replace(/\s+/g, ' ') : ''; }, name);
+  check('按已寄出後，從「還沒寄」移到「還沒取貨」，寫已 3 天、取貨時收 $20', !(await group6('還沒寄')) && /人形吊飾.*已 3 天.*\$20/.test(await group6('還沒取貨')));
+  await page6.screenshot({ path: path.join(OUT, '30-首頁-還沒取貨.png') });
   await page6.click('[data-quick="picked"]');
   s6 = await sell6(); c6 = await calc6();
+  check('按已取貨後，離開「還沒取貨」', !(await group6('還沒取貨')));
   check('標示寄出、取貨會自動記寄件日、取件日，20 進同一個帳戶、待收歸零', !!s6.shippedDate && !!s6.pickedDate && s6.paidDate === iso(-3) && c6.flow === 387 && c6.due.total === 0);
   await page6.click('[data-quick="edit"]');
   await page6.click('.sheet [data-stage="open"]');

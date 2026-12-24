@@ -8,7 +8,7 @@
 'use strict';
 
 const C = window.Calc;
-const FRONT_VERSION = 'v11';
+const FRONT_VERSION = 'v12';
 const BACKEND_NEEDED = 6;   // 前端需要的最低後端版本（v2 照片、v3 喊單日、v4 多付／二補與一起寄、v5 ㄒㄈㄨ 分頁、v6 賣單留在賣貨便收與寄件取件日）
 const TRINKET_BACKEND = 5;  // ㄒㄈㄨ 要後端 v5 才有分頁可以存
 const ENTITIES = ['groups', 'members', 'releases', 'accounts', 'parties', 'options', 'buys', 'buyItems', 'buyFees', 'sells', 'expenses', 'trinkets'];
@@ -871,11 +871,12 @@ function viewHome() {
   const cards = [
     dueCard(),
     old ? `<div class="card warn-card"><h3>後端還沒更新</h3><p class="hint">請先重新部署 Code.gs。部署之前，賣單「留在賣貨便收」的金額和寄件、取件日存不進試算表，同步之後會不見。</p></div>` : '',
-    // 順序是使用者指定的：還沒寄 → 還沒到貨 → 還沒下單 → 待確認；要付、要收錢的排在最前面
+    // 順序是使用者指定的：還沒寄 → 還沒取貨 → 還沒到貨 → 還沒下單 → 待確認；要付、要收錢的排在最前面
     todoCard('還沒付', t.unpaid.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(x.buy.date && mmdd(x.buy.date) + ' 下單', x.buy.payMethod, x.days != null && `已 ${x.days} 天`), buyAmount(x.buy)))),
     todoCard('整單二補還沒付', t.feesUnpaid.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), x.fee.kind + (x.fee.note ? ' · ' + x.fee.note : ''), x.fee.amount ? money(x.fee.amount) : '？'))),
     todoCard('買家還沒匯款', t.sellUnpaid.map((x) => todoRow('sell', x.sell.id, x.sell.content || '（未填內容）', joinDot(x.sell.partyName || '（未填買家）', mmdd(x.sell.date), x.sell.shipMethod), money(C.sellParts(x.sell).transfer), 'in'))),
     todoCard('還沒寄', t.notShipped.map((x) => todoRow('sell', x.sell.id, x.sell.content || '（未填內容）', joinDot(x.sell.partyName || '（未填買家）', mmdd(x.sell.date), x.sell.shipMethod || '未選寄送方式'), money(x.sell.amount), 'in'))),
+    todoCard('還沒取貨', t.notPicked.map((x) => todoRow('sell', x.sell.id, x.sell.content || '（未填內容）', joinDot(x.sell.partyName || '（未填買家）', x.sell.shippedDate ? '寄出 ' + mmdd(x.sell.shippedDate) : '已寄出', x.days > 0 && `已 ${x.days} 天`), x.due ? money(x.due) : x.sell.paidDate ? '已收款' : '未收款', 'in'))),
     todoCard('還沒到貨', t.notArrived.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(x.buy.paidDate ? '已付款 ' + mmdd(x.buy.paidDate) : x.buy.payMethod, x.days != null && `等了 ${x.days} 天`), buyAmount(x.buy))), shipBtn),
     todoCard('預購中', t.preorder.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), `預計 ${x.buy.expectedMonth} 到貨`, buyAmount(x.buy))), t.notArrived.length ? '' : shipBtn),
     todoCard('還沒下單', t.notOrdered.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(`喊單 ${mmdd(x.buy.callDate)}`, x.days != null && `已 ${x.days} 天`), buyAmount(x.buy)))),
@@ -1420,10 +1421,10 @@ function itemHtml(it, i) {
   const more = showMore();
   return `<div class="card"><div class="subitem">${many ? `<div class="head"><b style="color:var(--text)">品項 ${i + 1}</b><button class="x" data-del-item="${i}" aria-label="刪除">✕</button></div>` : ''}
     ${bigInput('買了什麼', `items.${i}.name`, autoItemName(it) ? `不填就叫「${autoItemName(it)}」` : '例如 簽售卡 1.0、空專', 'list="item-names"')}
+    ${releaseCombo(it, i)}
     ${gid ? memberField(i, it.isSet ? '一套' : memberNames(it),
     membersOf(gid).map((mm) => `<button class="chip ${ids.includes(mm.id) && !it.isSet ? 'on' : ''}" data-member="${i}:${mm.id}">${esc(mm.name)}</button>`).join('')
       + `<button class="chip ${it.isSet ? 'on' : ''}" data-set="${i}">一套</button><button class="chip" data-new-member="${i}" aria-label="新增成員">＋</button>`) : ''}
-    ${releaseCombo(it, i)}
     ${fSelect('通路', `items.${i}.channelId`, optionList('channel'), '（不指定）', 'channel')}
     <div class="field"><label>單價 × 數量</label><span class="pq"><input data-path="items.${i}.price" type="number" inputmode="decimal" step="any" value="${esc(it.price)}" placeholder="0"><i>×</i><input data-path="items.${i}.qty" type="number" inputmode="decimal" step="any" value="${esc(it.qty)}"></span></div>
     <div class="field"><label>多付（每個）</label><input data-path="items.${i}.extra" type="number" inputmode="decimal" step="any" value="${esc(blankZero(it.extra))}" placeholder="0"></div>

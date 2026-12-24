@@ -129,6 +129,16 @@ ok('待處理：還沒付、預購中、整單二補、賣單', () => {
   assert.deepEqual(t.pending.map((x) => x.buy.id).sort(), ['b5']);
 });
 
+ok('還沒取貨：已寄出的賣單，寄最久的在前；面交不列；取貨時收的錢分開算', () => {
+  const sell = (id, x) => Object.assign({ id, date: '2026-10-01', amount: 387, payMethod: '匯款', paidDate: '2026-10-01', shipMethod: '賣貨便', shipStatus: '已寄' }, x);
+  const t = C.todos({ sells: [
+    sell('a', { shippedDate: '2026-10-08', codAmount: 20 }), sell('b', { shippedDate: '2026-10-05', payMethod: '取貨付款', paidDate: '' }),
+    sell('c', { shippedDate: '' }), sell('d', { shipMethod: '面交' }), sell('e', { shipStatus: '已取貨' }), sell('f', { shipStatus: '未寄' })
+  ] }, '2026-10-10');
+  assert.deepEqual(t.notPicked.map((x) => [x.sell.id, x.days, x.due]), [['b', 5, 387], ['a', 2, 20], ['c', null, 0]]);
+  assert.deepEqual(t.notShipped.map((x) => x.sell.id), ['f']);
+});
+
 ok('預計到貨的月份到了，就從預購中移到還沒到貨', () => {
   const t = C.todos(data, '2099-01-05');
   assert.deepEqual(t.preorder, []);
