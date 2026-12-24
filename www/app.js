@@ -8,7 +8,7 @@
 'use strict';
 
 const C = window.Calc;
-const FRONT_VERSION = 'v12';
+const FRONT_VERSION = 'v13';
 const BACKEND_NEEDED = 6;   // 前端需要的最低後端版本（v2 照片、v3 喊單日、v4 多付／二補與一起寄、v5 ㄒㄈㄨ 分頁、v6 賣單留在賣貨便收與寄件取件日）
 const TRINKET_BACKEND = 5;  // ㄒㄈㄨ 要後端 v5 才有分頁可以存
 const ENTITIES = ['groups', 'members', 'releases', 'accounts', 'parties', 'options', 'buys', 'buyItems', 'buyFees', 'sells', 'expenses', 'trinkets'];

@@ -129,6 +129,14 @@ ok('待處理：還沒付、預購中、整單二補、賣單', () => {
   assert.deepEqual(t.pending.map((x) => x.buy.id).sort(), ['b5']);
 });
 
+ok('待付：喊單但已經先匯款的，不再算進待付', () => {
+  const buy = (id, x) => Object.assign({ id, callDate: '2026-10-01', date: '', payMethod: '匯款', paidDate: '', currency: 'TWD', arrival: '未到' }, x);
+  const due = C.dueSummary({ buys: [buy('a', { paidDate: '2026-10-02' }), buy('b', {}), buy('c', { payMethod: '貨付' })],
+    buyItems: [['a', 1900], ['b', 300], ['c', 1020]].map(([buyId, price]) => ({ id: 'i' + buyId, buyId, price, qty: 1 })), buyFees: [] });
+  assert.equal(due.called, 1320);
+  assert.equal(due.total, 1320);
+});
+
 ok('還沒取貨：已寄出的賣單，寄最久的在前；面交不列；取貨時收的錢分開算', () => {
   const sell = (id, x) => Object.assign({ id, date: '2026-10-01', amount: 387, payMethod: '匯款', paidDate: '2026-10-01', shipMethod: '賣貨便', shipStatus: '已寄' }, x);
   const t = C.todos({ sells: [

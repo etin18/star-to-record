@@ -140,7 +140,7 @@
   /**
    * 首頁最上面的「待付」：之後還要付出去的錢，好先把錢留起來。
    *   unpaid 還沒付的單（不含貨付）     cod 貨付、還沒取貨（取貨時付）
-   *   called 喊單、還沒下單            fees 標了未付的費用（大多是整單二補）
+   *   called 喊單、還沒下單也還沒付            fees 標了未付的費用（大多是整單二補）
    * 前三種連同「跟商品款一起付」的費用（標已付、沒有自己的付款日）一起算。
    * 未付費用金額空白的不知道多少，另外數幾筆（unknown）
    */
@@ -152,7 +152,7 @@
       if (isVoid(buy, items)) return;
       const fees = by.feesOf[buy.id] || [];
       let bucket = '';
-      if (buy.callDate && !buy.date) bucket = 'called';
+      if (buy.callDate && !buy.date) bucket = buy.paidDate ? '' : 'called';   // 喊單就先匯款的，錢已經付出去了
       else if (buy.payMethod === '貨付') bucket = buy.arrival === '未到' ? 'cod' : '';
       else if (!buy.paidDate) bucket = 'unpaid';
       if (bucket) {
