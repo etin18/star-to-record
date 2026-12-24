@@ -74,6 +74,28 @@
   }
 
   /**
+   * 賣單的錢分兩段：匯款的部分（transfer）和留在賣貨便、買家取貨時才付的部分（cod）。
+   * 只有匯款單才拆；取貨付款、現金整筆都算在 transfer，跟著收款日走
+   */
+  function sellParts(s) {
+    const amount = num(s.amount);
+    const cod = s.payMethod === '匯款' ? Math.min(Math.max(num(s.codAmount), 0), Math.max(amount, 0)) : 0;
+    return { amount, cod, transfer: amount - cod };
+  }
+  /** 這張賣單已經收到的錢，一段一筆：[{ date, amount }] */
+  function sellReceipts(s) {
+    const p = sellParts(s);
+    const out = [];
+    if (s.paidDate && (p.transfer || !p.cod)) out.push({ date: s.paidDate, amount: p.transfer });
+    if (p.cod && s.shipStatus === '已取貨') {
+      const date = s.pickedDate || s.paidDate || s.date;   // 沒記取件日就用收款日
+      if (date) out.push({ date, amount: p.cod });
+    }
+    return out;
+  }
+  const sellReceived = (s) => sellReceipts(s).reduce((n, r) => n + r.amount, 0);
+
+  /**
    * 現金流事件。每筆都是「某一天，某筆錢，進或出」。
    * 報表、帳戶進出都從這裡來，口徑才會一致。
    * share：這筆錢要怎麼攤到各品項（依品項小計比例），給「依團／成員看」用
@@ -105,8 +127,7 @@
     });
 
     (data.sells || []).forEach((s) => {
-      if (!s.paidDate) return;
-      out.push({ type: 'sell', date: s.paidDate, amount: num(s.amount), dir: 1, accountId: s.accountId, sellId: s.id, groupId: s.groupId });
+      sellReceipts(s).forEach((r) => out.push({ type: 'sell', date: r.date, amount: r.amount, dir: 1, accountId: s.accountId, sellId: s.id, groupId: s.groupId }));
     });
 
     (data.expenses || []).forEach((e) => {
@@ -146,14 +167,17 @@
 
   /**
    * 首頁的「待收」：賣單已經成立、錢還沒收到的。
-   *   transfer 買家還沒匯款   pickup 取貨付款、買家還沒取貨   cash 現金還沒收
+   *   transfer 買家還沒匯款   pickup 取貨付款（含留在賣貨便收的）、買家還沒取貨   cash 現金還沒收
    */
   function receivable(data) {
     const res = { total: 0, transfer: 0, pickup: 0, cash: 0, count: 0 };
     (data.sells || []).forEach((s) => {
-      if (s.paidDate) return;
+      const p = sellParts(s);
+      const codDue = p.cod && s.shipStatus !== '已取貨' ? p.cod : 0;
+      if (s.paidDate && !codDue) return;
       const key = s.payMethod === '取貨付款' ? 'pickup' : s.payMethod === '現金' ? 'cash' : 'transfer';
-      res[key] += num(s.amount);
+      if (!s.paidDate) res[key] += p.transfer;
+      res.pickup += codDue;
       res.count++;
     });
     res.total = res.transfer + res.pickup + res.cash;
@@ -394,7 +418,7 @@
   const api = {
     UNKNOWN_DATE, CURRENCIES, SYMBOLS, isTwd, list, num, ym, index,
     itemUnit, itemTotal, itemsSum, splitEven, buyGoods, estimateTwd, isEstimated, feesSum, isCancelled, isVoid,
-    events, paidByBuy, dueSummary, receivable, trinketSum, summary, monthly, accountFlows, allocations,
+    sellParts, sellReceived, events, paidByBuy, dueSummary, receivable, trinketSum, summary, monthly, accountFlows, allocations,
     byGroup, groupDetail, multiSpend, spareCounts, collection, todos
   };
 

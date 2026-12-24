@@ -8,8 +8,8 @@
 'use strict';
 
 const C = window.Calc;
-const FRONT_VERSION = 'v10';
-const BACKEND_NEEDED = 5;   // 前端需要的最低後端版本（v2 照片、v3 喊單日、v4 多付／二補與一起寄、v5 ㄒㄈㄨ 分頁）
+const FRONT_VERSION = 'v11';
+const BACKEND_NEEDED = 6;   // 前端需要的最低後端版本（v2 照片、v3 喊單日、v4 多付／二補與一起寄、v5 ㄒㄈㄨ 分頁、v6 賣單留在賣貨便收與寄件取件日）
 const TRINKET_BACKEND = 5;  // ㄒㄈㄨ 要後端 v5 才有分頁可以存
 const ENTITIES = ['groups', 'members', 'releases', 'accounts', 'parties', 'options', 'buys', 'buyItems', 'buyFees', 'sells', 'expenses', 'trinkets'];
 const FLAGS = ['多帶', '重複', '自留'];
@@ -18,6 +18,8 @@ const PAY_SELL = ['匯款', '取貨付款', '現金'];
 const PAY_TRINKET = ['現金', '刷卡', '匯款', '貨付'];
 const ARRIVAL = ['未到', '已到', '已取消'];
 const SHIP_STATUS = ['未寄', '已寄', '已取貨'];
+const QUICK_SHIP_FEE = 38;   // 超商貨付最常見的運費，買單一點就帶入
+const QUICK_COD = 20;        // 賣貨便最低要留的金額，賣單一點就帶入
 const FEE_KINDS = ['運費', '包手', '匯款手續費', '刷卡手續費', '整單二補', '其他'];
 const RENAMED_FEES = { 後補款: '整單二補' };   // 舊名稱 → 新名稱。試算表裡的舊紀錄讀進來就換成新名字
 const DEFAULT_OPTIONS = {
@@ -327,13 +329,6 @@ const buyLabel = (buy) => {
   const names = buyParts(buy.id).items.filter((i) => !i.cancelled).map((i) => i.name || '（未命名）');
   if (!names.length) return '（沒有品項）';
   return names.length > 2 ? `${names[0]}、${names[1]} 等 ${names.length} 項` : names.join('、');
-};
-/** 面板標題與其他需要「跟誰買、哪個回歸」的地方 */
-const buyHeading = (buy) => {
-  const items = buyParts(buy.id).items;
-  const first = items[0];
-  const rel = first && first.releaseId ? nameOf('releases', first.releaseId) : first ? nameOf('groups', first.groupId) : '';
-  return [buy.partyName || '（未填賣家）', rel].filter(Boolean).join(' · ');
 };
 const buyReleases = (buy) => [...new Set(buyParts(buy.id).items.map((i) => (i.releaseId ? nameOf('releases', i.releaseId) : '')).filter(Boolean))].join('、');
 
@@ -875,15 +870,16 @@ function viewHome() {
   const old = backendTooOld();
   const cards = [
     dueCard(),
-    old ? `<div class="card warn-card"><h3>後端還沒更新</h3><p class="hint">請先重新部署 Code.gs。部署之前，品項的多付、二補和「一起到貨」的運費存不進試算表，同步之後會不見。</p></div>` : '',
+    old ? `<div class="card warn-card"><h3>後端還沒更新</h3><p class="hint">請先重新部署 Code.gs。部署之前，賣單「留在賣貨便收」的金額和寄件、取件日存不進試算表，同步之後會不見。</p></div>` : '',
+    // 順序是使用者指定的：還沒寄 → 還沒到貨 → 還沒下單 → 待確認；要付、要收錢的排在最前面
     todoCard('還沒付', t.unpaid.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(x.buy.date && mmdd(x.buy.date) + ' 下單', x.buy.payMethod, x.days != null && `已 ${x.days} 天`), buyAmount(x.buy)))),
-    todoCard('還沒到貨', t.notArrived.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(x.buy.paidDate ? '已付款 ' + mmdd(x.buy.paidDate) : x.buy.payMethod, x.days != null && `等了 ${x.days} 天`), buyAmount(x.buy))), shipBtn),
     todoCard('整單二補還沒付', t.feesUnpaid.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), x.fee.kind + (x.fee.note ? ' · ' + x.fee.note : ''), x.fee.amount ? money(x.fee.amount) : '？'))),
-    todoCard('買家還沒匯款', t.sellUnpaid.map((x) => todoRow('sell', x.sell.id, `${x.sell.partyName || '（未填買家）'} · ${x.sell.content || ''}`, [mmdd(x.sell.date), x.sell.shipMethod].filter(Boolean).join(' · '), money(x.sell.amount), 'in'))),
-    todoCard('還沒寄', t.notShipped.map((x) => todoRow('sell', x.sell.id, `${x.sell.partyName || '（未填買家）'} · ${x.sell.content || ''}`, [mmdd(x.sell.date), x.sell.shipMethod || '未選寄送方式'].join(' · '), money(x.sell.amount), 'in'))),
-    todoCard('待確認', t.pending.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), needTwd(x.buy) ? `實付台幣還沒填 · ${C.CURRENCIES[x.buy.currency] || ''}單` : '金額或日期待確認', buyAmount(x.buy)))),
+    todoCard('買家還沒匯款', t.sellUnpaid.map((x) => todoRow('sell', x.sell.id, x.sell.content || '（未填內容）', joinDot(x.sell.partyName || '（未填買家）', mmdd(x.sell.date), x.sell.shipMethod), money(C.sellParts(x.sell).transfer), 'in'))),
+    todoCard('還沒寄', t.notShipped.map((x) => todoRow('sell', x.sell.id, x.sell.content || '（未填內容）', joinDot(x.sell.partyName || '（未填買家）', mmdd(x.sell.date), x.sell.shipMethod || '未選寄送方式'), money(x.sell.amount), 'in'))),
+    todoCard('還沒到貨', t.notArrived.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(x.buy.paidDate ? '已付款 ' + mmdd(x.buy.paidDate) : x.buy.payMethod, x.days != null && `等了 ${x.days} 天`), buyAmount(x.buy))), shipBtn),
     todoCard('預購中', t.preorder.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), `預計 ${x.buy.expectedMonth} 到貨`, buyAmount(x.buy))), t.notArrived.length ? '' : shipBtn),
-    todoCard('還沒下單', t.notOrdered.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(`喊單 ${mmdd(x.buy.callDate)}`, x.days != null && `已 ${x.days} 天`), buyAmount(x.buy))))
+    todoCard('還沒下單', t.notOrdered.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), joinDot(`喊單 ${mmdd(x.buy.callDate)}`, x.days != null && `已 ${x.days} 天`), buyAmount(x.buy)))),
+    todoCard('待確認', t.pending.map((x) => todoRow('buy', x.buy.id, buyLabel(x.buy), needTwd(x.buy) ? `實付台幣還沒填 · ${C.CURRENCIES[x.buy.currency] || ''}單` : '金額或日期待確認', buyAmount(x.buy))))
   ].filter(Boolean);
 
   const recent = [...state.data.buys.map((b) => ({ d: b.date || b.callDate, html: histRow('buy', b) })),
@@ -1023,7 +1019,7 @@ function applyFilter() {
       if (f.memberId && !C.list(s.memberIds).includes(f.memberId)) return;
       if (f.flag) return;
       if (q && ![s.partyName, s.content, s.note].join(' ').toLowerCase().includes(q)) return;
-      rows.push({ kind: 'sell', d: s.date, r: s, amount: s.paidDate ? s.amount : 0 });
+      rows.push({ kind: 'sell', d: s.date, r: s, amount: C.sellReceived(s) });
     });
   }
   if (f.kinds.includes('expense')) {
@@ -1220,7 +1216,7 @@ const nameList = (kind, cur) => { const l = opts(kind).map((o) => [o.name, o.nam
 function newBuy() {
   const last = state.data.buys.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
   return {
-    buy: { id: '', date: todayStr(), callDate: '', partyId: '', partyName: '', payMethod: '匯款', accountId: '', paidDate: '', currency: 'TWD', paidTwd: '', pending: false, arrival: '未到', arrivedDate: '', expectedMonth: '', note: '', photoIds: '' },
+    buy: { id: '', date: todayStr(), callDate: '', partyId: '', partyName: '', payMethod: '貨付', accountId: '', paidDate: '', currency: 'TWD', paidTwd: '', pending: false, arrival: '未到', arrivedDate: '', expectedMonth: '', note: '', photoIds: '' },
     items: [emptyItem(last ? buyParts(last.id).items[0] : null)],
     fees: []
   };
@@ -1248,10 +1244,11 @@ function subText(it) {
 }
 /** 打字時只更新小計與合計，不重畫整頁 —— 重畫會把正在點的按鈕換掉，點擊就落空 */
 function updateTotals() {
+  if (form && form.kind === 'sell') { const el = document.querySelector('[data-codsum]'); if (el) el.innerHTML = codSum(form.model); return; }
   if (!form || form.kind !== 'buy') return;
   form.model.items.forEach((it, i) => {
     const el = document.querySelector(`[data-sub="${i}"]`);
-    if (el) el.textContent = subText(it);
+    if (el) { el.textContent = subText(it); el.parentElement.hidden = !needSub(it); }
   });
   const btn = document.querySelector('button.btn[data-save]');
   if (btn) btn.textContent = saveLabel();
@@ -1331,7 +1328,32 @@ function stageDates(b) {
 const autoItemName = (it) => [optionName(it.channelId), memberNames(it)].filter(Boolean).join(' · ');
 
 /** 較少用的欄位：平常收起來；有填東西的照樣顯示，才不會把資料藏起來 */
-const showMore = () => lsGet('sl.moreFields', '') === '1';
+const moreKey = () => (form && form.kind === 'sell' ? 'sl.moreSell' : 'sl.moreFields');
+const showMore = () => lsGet(moreKey(), '') === '1';
+
+/** 收成一行的摘要：賣家（買家）、付款這些不是重點的欄位，點「改」才展開 */
+const whoRow = (label, text) => `<div class="sum-row" data-who role="button" tabindex="0"><div><small>${label}</small><span>${esc(text)}</span></div><span class="link-btn">${form.showWho ? '收起 ▴' : '改 ▾'}</span></div>`;
+const payText = (o) => (o.accountId ? `${o.payMethod} ${nameOf('accounts', o.accountId)}` : o.payMethod);
+/** 最上面那一欄：買了什麼／賣了什麼，字最大 */
+const bigInput = (label, path, ph, extra) => `<div class="field col big"><label>${label}</label><input data-path="${path}" type="text" value="${esc(getPath(form.model, path) || '')}" placeholder="${esc(ph || '')}" ${extra || ''}></div>`;
+/** 成員：平常只有一行，點開才列出按鈕，可以連續選好幾個。key：第幾個品項；賣單用 's' */
+function memberField(key, text, chips) {
+  const open = form.openMember === String(key);
+  return `<button class="field pick-row" data-members="${key}" aria-expanded="${open}"><span>成員</span><span>${esc(text || '選擇')} ${open ? '▴' : '▾'}</span></button>${open ? `<div class="chips">${chips}</div>` : ''}`;
+}
+
+/** 一般的運費（已付、沒備註、不是一起寄）：外面用一排按鈕選，不用開費用卡片 */
+const isPlainShip = (f) => f.kind === '運費' && !f.shipId && f.paid && !f.note;
+const plainShipIndex = () => form.model.fees.findIndex(isPlainShip);
+function shipFeeLine() {
+  const i = plainShipIndex();
+  const f = form.model.fees[i];
+  if (!f && form.model.fees.some((x) => x.kind === '運費')) return '';   // 一起寄、未付的運費列在「其他費用」
+  const other = !!f && (form.shipOther || C.num(f.amount) !== QUICK_SHIP_FEE);
+  const chip = (k, l, on) => `<button class="chip ${on ? 'on' : ''}" data-shipfee="${k}">${l}</button>`;
+  return `<div class="card"><div class="field"><label>運費</label><div class="chips end">${chip('none', '沒有', !f)}${chip('quick', QUICK_SHIP_FEE, !!f && !other)}${chip('other', '其他', other)}</div></div>
+    ${other ? fInput('運費金額', `fees.${i}.amount`, 'number', '0') : ''}</div>`;
+}
 
 function buyFormHtml() {
   const m = form.model;
@@ -1343,23 +1365,9 @@ function buyFormHtml() {
   return `
     ${form.inline ? '' : sheetTop(form.editing ? '編輯買單' : '記買單', '取消', '存起來')}
     <div class="${form.inline ? '' : 'sheet-body'}">
-      <div class="card">
-        ${partyCombo('賣家', 'buy.partyId')}
-        ${payCombo('付款', 'buy', b, PAY_BUY)}
-        <div class="field col"><label>進度</label>
-          <div class="seg stage">${stagesFor(b).map(([k, l]) => `<button data-stage="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-          <div class="stage-dates"><span>${stage === 'cancelled' ? '這張單已取消' : esc(stageDates(b) || '還沒有日期')}</span>${dateBtn}</div>
-        </div>
-        ${form.showDates ? `
-          ${fInput('喊單日（選填）', 'buy.callDate', 'date')}
-          ${stage !== 'called' ? fInput('下單日', 'buy.date', 'date') : ''}
-          ${(stage === 'paid' || stage === 'arrived') && b.payMethod !== '貨付' ? `<div class="field"><label>付款日</label><span class="pq"><input type="date" data-path="buy.paidDate" value="${esc(/^\d{4}-/.test(b.paidDate) ? b.paidDate : '')}" style="width:auto;flex:1;text-align:right"><button class="chip ${b.paidDate === C.UNKNOWN_DATE ? 'on' : ''}" data-unknown-paid>日期不詳</button></span></div>` : ''}
-          ${stage === 'arrived' ? fInput('到貨日', 'buy.arrivedDate', 'date') : fInput('預計到貨', 'buy.expectedMonth', 'month', '預購才填')}` : ''}
-      </div>
-
       <datalist id="item-names">${[...new Set(state.data.buyItems.map((x) => x.name).filter(Boolean))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       ${m.items.map((it, i) => itemHtml(it, i)).join('')}
-      <button class="btn ghost" data-add-item style="margin-bottom:10px">＋ 新增一行（回歸、通路會自動帶入）</button>
+      <button class="btn ghost" data-add-item style="margin-bottom:10px">＋ 再加一樣（回歸、通路會自動帶入）</button>
 
       ${more || !twd || b.pending || (form.editing && stage === 'cancelled') ? `<div class="card">
         ${fSelect('幣別', 'buy.currency', Object.entries(C.CURRENCIES))}
@@ -1368,8 +1376,23 @@ function buyFormHtml() {
         ${form.editing ? `<div class="field"><label>這張單已取消</label><input type="checkbox" data-cancel-buy ${stage === 'cancelled' ? 'checked' : ''}></div>` : ''}
       </div>` : ''}
 
-      ${more || m.fees.length ? `<div class="card"><h3>費用</h3>
-        ${m.fees.map((f, i) => f.shipId ? shipFeeLocked(f) : `<div class="subitem"><div class="head"><span>${esc(f.kind)}</span><button class="x" data-del-fee="${i}" aria-label="刪除">✕</button></div>
+      ${shipFeeLine()}
+      <div class="card">${whoRow('賣家、付款、進度', joinDot(nameOf('parties', b.partyId, b.partyName) || '還沒填賣家', payText(b), stage === 'cancelled' ? '已取消' : stageDates(b) || '還沒有日期'))}
+        ${form.showWho ? `
+        ${partyCombo('賣家', 'buy.partyId')}
+          ${payCombo('付款', 'buy', b, PAY_BUY)}
+          <div class="field col"><label>進度</label>
+            <div class="seg stage">${stagesFor(b).map(([k, l]) => `<button data-stage="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+            <div class="stage-dates"><span>${stage === 'cancelled' ? '這張單已取消' : esc(stageDates(b) || '還沒有日期')}</span>${dateBtn}</div>
+          </div>
+          ${form.showDates ? `
+            ${fInput('喊單日（選填）', 'buy.callDate', 'date')}
+            ${stage !== 'called' ? fInput('下單日', 'buy.date', 'date') : ''}
+            ${(stage === 'paid' || stage === 'arrived') && b.payMethod !== '貨付' ? `<div class="field"><label>付款日</label><span class="pq"><input type="date" data-path="buy.paidDate" value="${esc(/^\d{4}-/.test(b.paidDate) ? b.paidDate : '')}" style="width:auto;flex:1;text-align:right"><button class="chip ${b.paidDate === C.UNKNOWN_DATE ? 'on' : ''}" data-unknown-paid>日期不詳</button></span></div>` : ''}
+            ${stage === 'arrived' ? fInput('到貨日', 'buy.arrivedDate', 'date') : fInput('預計到貨', 'buy.expectedMonth', 'month', '預購才填')}` : ''}` : ''}
+      </div>
+      ${more || m.fees.some((f) => !isPlainShip(f)) || m.fees.filter(isPlainShip).length > 1 ? `<div class="card"><h3>其他費用</h3>
+        ${m.fees.map((f, i) => i === plainShipIndex() ? '' : f.shipId ? shipFeeLocked(f) : `<div class="subitem"><div class="head"><span>${esc(f.kind)}</span><button class="x" data-del-fee="${i}" aria-label="刪除">✕</button></div>
           ${fSelect('類別', `fees.${i}.kind`, FEE_KINDS.map((x) => [x, x]))}
           ${fInput('金額', `fees.${i}.amount`, 'number', f.kind === '整單二補' ? '還不知道就空著' : '')}
           ${fCheck('已付', `fees.${i}.paid`)}
@@ -1379,7 +1402,7 @@ function buyFormHtml() {
       ${more || C.list(b.photoIds).length ? photoCard() : ''}
       ${more || b.note ? `<div class="card"><div class="field col"><label>備註</label><textarea data-path="buy.note" rows="2">${esc(b.note)}</textarea></div></div>` : ''}
 
-      <button class="btn ghost more-btn" data-more>${more ? '收起較少用的欄位 ▴' : '更多欄位（通路、多付二補、費用、照片、備註…）▾'}</button>
+      <button class="btn ghost more-btn" data-more>${more ? '收起較少用的欄位 ▴' : '更多欄位（二補、標記、幣別、照片、備註…）▾'}</button>
       <button class="btn" data-save>${saveLabel()}</button>
       ${form.editing ? `<button class="btn danger" data-delete>刪除這張買單</button>` : ''}
     </div>`;
@@ -1387,51 +1410,102 @@ function buyFormHtml() {
 
 /** 試算表把空白數字讀成 0；多付、二補是選填，0 就顯示成空白 */
 const blankZero = (v) => (v === '' || v == null || v === 0 || v === '0' ? '' : v);
+/** 小計：只有一個品項、又沒有多付二補時，跟存起來按鈕上的合計一樣，就不用再列一次 */
+const needSub = (it) => form.model.items.length > 1 || C.num(it.qty) > 1 || !!C.num(it.extra) || !!C.num(it.second);
 function itemHtml(it, i) {
   const gid = it.groupId;
   const ids = C.list(it.memberIds);
   const flags = C.list(it.flags);
   const many = form.model.items.length > 1;
   const more = showMore();
-  return `<div class="card"><div class="subitem">${many ? `<div class="head"><b style="color:var(--text)">品項 ${i + 1}</b><button class="x" data-del-item="${i}" aria-label="刪除">✕</button></div>` : '<h3>品項</h3>'}
+  return `<div class="card"><div class="subitem">${many ? `<div class="head"><b style="color:var(--text)">品項 ${i + 1}</b><button class="x" data-del-item="${i}" aria-label="刪除">✕</button></div>` : ''}
+    ${bigInput('買了什麼', `items.${i}.name`, autoItemName(it) ? `不填就叫「${autoItemName(it)}」` : '例如 簽售卡 1.0、空專', 'list="item-names"')}
+    ${gid ? memberField(i, it.isSet ? '一套' : memberNames(it),
+    membersOf(gid).map((mm) => `<button class="chip ${ids.includes(mm.id) && !it.isSet ? 'on' : ''}" data-member="${i}:${mm.id}">${esc(mm.name)}</button>`).join('')
+      + `<button class="chip ${it.isSet ? 'on' : ''}" data-set="${i}">一套</button><button class="chip" data-new-member="${i}" aria-label="新增成員">＋</button>`) : ''}
     ${releaseCombo(it, i)}
-    ${gid ? `<div class="field col"><label>成員</label><div class="chips">
-      ${membersOf(gid).map((mm) => `<button class="chip ${ids.includes(mm.id) && !it.isSet ? 'on' : ''}" data-member="${i}:${mm.id}">${esc(mm.name)}</button>`).join('')}
-      <button class="chip ${it.isSet ? 'on' : ''}" data-set="${i}">一套</button>
-      <button class="chip" data-new-member="${i}">＋</button></div></div>` : ''}
-    ${more || it.channelId ? fSelect('通路', `items.${i}.channelId`, optionList('channel'), '（不指定）', 'channel') : ''}
-    ${fInput('品項名稱', `items.${i}.name`, 'text', autoItemName(it) ? `不填就叫「${autoItemName(it)}」` : '例如 簽售卡 1.0、空專', `list="item-names"`)}
+    ${fSelect('通路', `items.${i}.channelId`, optionList('channel'), '（不指定）', 'channel')}
     <div class="field"><label>單價 × 數量</label><span class="pq"><input data-path="items.${i}.price" type="number" inputmode="decimal" step="any" value="${esc(it.price)}" placeholder="0"><i>×</i><input data-path="items.${i}.qty" type="number" inputmode="decimal" step="any" value="${esc(it.qty)}"></span></div>
-    ${more || C.num(it.extra) || C.num(it.second) ? `<div class="field"><label>多付 ＋ 二補</label><span class="pq two"><input data-path="items.${i}.extra" type="number" inputmode="decimal" step="any" value="${esc(blankZero(it.extra))}" placeholder="0" aria-label="多付（每個）"><i>＋</i><input data-path="items.${i}.second" type="number" inputmode="decimal" step="any" value="${esc(blankZero(it.second))}" placeholder="0" aria-label="二補（每個）"></span></div>` : ''}
+    <div class="field"><label>多付（每個）</label><input data-path="items.${i}.extra" type="number" inputmode="decimal" step="any" value="${esc(blankZero(it.extra))}" placeholder="0"></div>
+    ${more || C.num(it.second) ? `<div class="field"><label>二補（每個）</label><input data-path="items.${i}.second" type="number" inputmode="decimal" step="any" value="${esc(blankZero(it.second))}" placeholder="0"></div>` : ''}
     ${more || flags.length ? `<div class="chips" style="margin-top:4px">${FLAGS.map((f) => `<button class="chip warn ${flags.includes(f) ? 'on' : ''}" data-flag="${i}:${f}">${f}</button>`).join('')}</div>` : ''}
     ${form.editing && (more || it.cancelled) ? fCheck('這行已取消', `items.${i}.cancelled`) : ''}
-    <div class="field"><span>小計</span><span class="amt" data-sub="${i}">${subText(it)}</span></div>
+    <div class="field" data-subrow="${i}" ${needSub(it) ? '' : 'hidden'}><span>小計</span><span class="amt" data-sub="${i}">${subText(it)}</span></div>
   </div></div>`;
 }
 
 /* ---------- 賣單、花費表單 ---------- */
 function newSell() {
-  return { id: '', date: todayStr(), partyId: '', partyName: '', content: '', groupId: '', memberIds: '', amount: '', payMethod: '匯款', accountId: '', paidDate: '', shipMethod: '', shipStatus: '未寄', note: '', photoIds: '' };
+  const only = state.data.groups.length === 1 ? state.data.groups[0].id : '';   // 只有一個團就不用選
+  const ship = opts('ship').some((o) => o.name === '賣貨便') ? '賣貨便' : '';
+  return { id: '', date: todayStr(), partyId: '', partyName: '', content: '', groupId: only, memberIds: '', amount: '', payMethod: '匯款', accountId: '', paidDate: '', shipMethod: ship, shipStatus: '未寄', note: '', photoIds: '', codAmount: '', shippedDate: '', pickedDate: '' };
+}
+/* 賣單的「進度」：還沒收 → 已收款 → 已寄出 → 已取貨。取貨付款沒有「已收款」，取貨那天才收到錢 */
+const sellStagesFor = (s) => (s.payMethod === '取貨付款'
+  ? [['open', '還沒寄'], ['shipped', '已寄出'], ['picked', '已取貨']]
+  : [['open', '還沒收'], ['paid', '已收款'], ['shipped', '已寄出'], ['picked', '已取貨']]);
+function sellStage(s) {
+  if (s.shipStatus === '已取貨') return 'picked';
+  if (s.shipStatus === '已寄') return 'shipped';
+  return s.paidDate && s.payMethod !== '取貨付款' ? 'paid' : 'open';
+}
+function setSellStage(s, stage) {
+  const today = todayStr();
+  const cod = s.payMethod === '取貨付款';
+  s.shipStatus = stage === 'picked' ? '已取貨' : stage === 'shipped' ? '已寄' : '未寄';
+  if (stage === 'open' || stage === 'paid') s.shippedDate = '';
+  if (stage === 'shipped') s.shippedDate = s.shippedDate || today;
+  s.pickedDate = stage === 'picked' ? (s.pickedDate || today) : '';
+  if (cod) s.paidDate = s.pickedDate;
+  else s.paidDate = stage === 'open' ? '' : (s.paidDate || today);
+}
+const sellDates = (s) => joinDot(s.date && '賣出 ' + mmdd(s.date),
+  s.payMethod !== '取貨付款' && (s.paidDate ? '收款 ' + mmdd(s.paidDate) : s.shipStatus !== '未寄' && '還沒收款'),
+  s.shippedDate && '寄件 ' + mmdd(s.shippedDate), s.pickedDate && '取件 ' + mmdd(s.pickedDate));
+const codSum = (s) => { const p = C.sellParts(s); return `<span>匯款應收 <b>${money(p.transfer)}</b></span><span>取貨時收 <b>${money(p.cod)}</b></span>`; };
+/** 留在賣貨便收：只有匯款＋賣貨便才會出現（已經有填的照樣顯示） */
+function codField(s) {
+  if (s.payMethod !== '匯款' || !(s.shipMethod === '賣貨便' || C.num(s.codAmount))) return '';
+  const n = C.num(s.codAmount);
+  const other = form.codOther || (n > 0 && n !== QUICK_COD);
+  const chip = (k, l, on) => `<button class="chip ${on ? 'on' : ''}" data-cod="${k}">${l}</button>`;
+  return `<div class="field"><label>留在賣貨便收</label><div class="chips end">${chip('none', '不留', !other && !n)}${chip('quick', QUICK_COD, !other && n === QUICK_COD)}${chip('other', '其他', other)}</div></div>
+    ${other ? fInput('留多少', 'codAmount', 'number', '0') : ''}
+    ${other || n ? `<div class="cod-sum" data-codsum>${codSum(s)}</div>` : ''}`;
 }
 function sellFormHtml() {
   const m = form.model;
+  const more = showMore();
+  const stage = sellStage(m);
+  const cod = m.payMethod === '取貨付款';
+  const oneGroup = state.data.groups.length === 1 && m.groupId === state.data.groups[0].id;
   return `
     ${form.inline ? '' : sheetTop(form.editing ? '編輯賣單' : '記賣單', '取消', '存起來')}
     <div class="${form.inline ? '' : 'sheet-body'}">
       <div class="card">
-        ${fInput('日期', 'date', 'date')}
-        ${partyCombo('買家', 'partyId')}
-        ${fInput('內容', 'content', 'text', '例如 專卡 ×3')}
-        ${fSelect('團', 'groupId', state.data.groups.map((g) => [g.id, g.name]), '（不指定）', 'group')}
-        ${m.groupId ? `<div class="field col"><label>成員</label><div class="chips">${membersOf(m.groupId).map((mm) => `<button class="chip ${C.list(m.memberIds).includes(mm.id) ? 'on' : ''}" data-smember="${mm.id}">${esc(mm.name)}</button>`).join('')}</div></div>` : ''}
-        ${fInput('金額', 'amount', 'number')}
-        ${payCombo('收款', 'sell', m, PAY_SELL)}
-        ${m.payMethod === '取貨付款' ? '' : `<div class="field"><label>已收款</label><input type="checkbox" data-paidchk ${m.paidDate ? 'checked' : ''}></div>`}
-        ${fSelect('寄送方式', 'shipMethod', nameList('ship', m.shipMethod), '（不指定）', 'ship')}
-        ${fSelect('寄送狀態', 'shipStatus', SHIP_STATUS.map((x) => [x, x]))}
+        ${bigInput('賣了什麼', 'content', '例如 專卡 ×3')}
+        ${more || !oneGroup ? fSelect('團', 'groupId', state.data.groups.map((g) => [g.id, g.name]), '（不指定）', 'group') : ''}
+        ${m.groupId ? memberField('s', memberNames(m), membersOf(m.groupId).map((mm) => `<button class="chip ${C.list(m.memberIds).includes(mm.id) ? 'on' : ''}" data-smember="${mm.id}">${esc(mm.name)}</button>`).join('')) : ''}
+        ${fInput('金額（全額）', 'amount', 'number')}
+        ${codField(m)}
       </div>
-      ${photoCard()}
-      <div class="card"><div class="field col"><label>備註</label><textarea data-path="note" rows="2">${esc(m.note)}</textarea></div></div>
+      <div class="card">
+        <div class="field col"><label>進度</label>
+          <div class="seg stage">${sellStagesFor(m).map(([k, l]) => `<button data-stage="${k}" class="${stage === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+          <div class="stage-dates"><span>${esc(sellDates(m) || '還沒有日期')}</span><button class="link-btn" data-dates>${form.showDates ? '收起日期 ▴' : '改日期 ▾'}</button></div>
+        </div>
+        ${form.showDates ? `
+          ${fInput('賣出日', 'date', 'date')}
+          ${!cod && stage !== 'open' ? fInput('收款日', 'paidDate', 'date') : ''}
+          ${stage === 'shipped' || stage === 'picked' ? fInput('寄件日', 'shippedDate', 'date') : ''}
+          ${stage === 'picked' ? fInput('取件日', 'pickedDate', 'date') : ''}` : ''}
+      </div>
+      <div class="card">${whoRow('買家、收款、寄送', joinDot(nameOf('parties', m.partyId, m.partyName) || '還沒填買家', payText(m), m.shipMethod || '沒選寄送方式'))}
+        ${form.showWho ? partyCombo('買家', 'partyId') + payCombo('收款', 'sell', m, PAY_SELL) + fSelect('寄送方式', 'shipMethod', nameList('ship', m.shipMethod), '（不指定）', 'ship') : ''}
+      </div>
+      ${more || C.list(m.photoIds).length ? photoCard() : ''}
+      ${more || m.note ? `<div class="card"><div class="field col"><label>備註</label><textarea data-path="note" rows="2">${esc(m.note)}</textarea></div></div>` : ''}
+      <button class="btn ghost more-btn" data-more>${more ? '收起較少用的欄位 ▴' : '更多欄位（照片、備註）▾'}</button>
       <button class="btn" data-save>存起來</button>
       ${form.editing ? `<button class="btn danger" data-delete>刪除這張賣單</button>` : ''}
     </div>`;
@@ -1527,6 +1601,7 @@ function validateForm() {
   } else if (form.kind === 'trinket' && trinketBlocked()) {
     return '後端還沒更新，ㄒㄈㄨ 先不能記';
   } else if (!C.num(m.amount)) return '金額要填';
+  else if (form.kind === 'sell' && m.payMethod === '匯款' && (C.num(m.codAmount) < 0 || C.num(m.codAmount) > C.num(m.amount))) return '留在賣貨便收的不能比金額多';
   return '';
 }
 
@@ -1544,14 +1619,15 @@ function saveForm() {
     const items = m.items.filter((i) => i.name || C.num(i.price)).map((i) => Object.assign({}, i, {
       name: String(i.name || '').trim() || autoItemName(i) || nameOf('releases', i.releaseId),
       price: C.num(i.price), qty: C.num(i.qty) || 1, extra: optNum(i.extra), second: optNum(i.second) }));
-    const fees = m.fees.map((f) => Object.assign({}, f, { amount: C.num(f.amount), paidDate: f.paid ? (f.paidDate || '') : '' }));
+    const fees = m.fees.filter((f) => !(isPlainShip(f) && !C.num(f.amount))).map((f) => Object.assign({}, f, { amount: C.num(f.amount), paidDate: f.paid ? (f.paidDate || '') : '' }));
     buy.paidTwd = C.isTwd(buy.currency) ? '' : (buy.paidTwd === '' ? '' : C.num(buy.paidTwd));
     putBuy(buy, items, fees);
     rebalanceShipsOf(buy.id);
   } else if (form.kind === 'sell') {
     const s = Object.assign({}, m, { amount: C.num(m.amount) });
     s.partyName = nameOf('parties', s.partyId, s.partyName);
-    if (s.payMethod === '取貨付款') s.paidDate = s.shipStatus === '已取貨' ? (s.paidDate || todayStr()) : '';
+    if (s.payMethod === '取貨付款') s.paidDate = s.shipStatus === '已取貨' ? (s.pickedDate || s.paidDate || todayStr()) : '';
+    s.codAmount = C.sellParts(s).cod || '';
     put('sells', s);
   } else if (form.kind === 'trinket') {
     put('trinkets', Object.assign({}, m, { amount: C.num(m.amount), accountId: m.payMethod === '匯款' ? m.accountId : '' }));
@@ -1575,21 +1651,22 @@ function detailBuy(id) {
   const { items, fees } = buyParts(id);
   const cur = b.currency;
   return `
-    ${sheetTop(buyHeading(b), '關閉')}
+    ${sheetTop(items.length === 1 ? joinDot(buyLabel(b), !buyLabel(b).includes(memberNames(items[0])) && memberNames(items[0])) : buyLabel(b), '關閉')}
     <div class="sheet-body">
+      <div class="card"><h3>品項</h3>${items.map((i) => `<div class="item" style="cursor:default"><div class="main"><div class="t">${esc(i.name || '（未命名）')}</div><div class="s">${C.list(i.flags).map((f) => `<span class="tag warn">${f}</span>`).join('')}${i.cancelled ? '<span class="tag">已取消</span>' : ''}${esc([nameOf('groups', i.groupId), nameOf('releases', i.releaseId), optionName(i.channelId), memberNames(i)].filter(Boolean).join(' · '))}</div>${unitLine(i, cur)}</div><div class="amt">${foreign(C.itemTotal(i), cur)}</div></div>`).join('')}
+        <div class="field total"><span>合計</span><span class="amt">${C.isEstimated(b) ? '約 ' : ''}${money(buyTotal(b))}</span></div></div>
+      ${fees.length ? `<div class="card"><h3>費用</h3>${fees.map((f) => `<div class="item" style="cursor:default"><div class="main"><div class="t">${esc(f.kind)} ${f.paid ? '' : '<span class="tag warn">未付</span>'}</div><div class="s">${esc(f.note || '')}</div></div><div class="amt">${f.amount ? money(f.amount) : '？'}</div>${f.paid ? '' : `<button class="btn small" data-fee-paid="${f.id}">已付</button>`}</div>`).join('')}</div>` : ''}
       <div class="card">
         <div class="field"><span>下單日</span><span>${b.date ? esc(b.date) : '還沒下單'}</span></div>
         ${b.callDate ? `<div class="field"><span>喊單日</span><span>${esc(b.callDate)}</span></div>` : ''}
         <div class="field"><span>付款</span><span>${esc(b.payMethod)}${b.accountId ? ' · ' + esc(nameOf('accounts', b.accountId)) : ''} · ${b.paidDate ? '已付 ' + mmdd(b.paidDate) : '未付'}</span></div>
         <div class="field"><span>到貨</span><span>${esc(b.arrival)}${b.arrivedDate ? ' ' + mmdd(b.arrivedDate) : ''}${b.expectedMonth && b.arrival === '未到' ? ' · 預計 ' + b.expectedMonth : ''}</span></div>
         ${C.isTwd(cur) ? '' : `<div class="field"><span>實付台幣</span><span>${C.num(b.paidTwd) ? money(b.paidTwd) : '還沒填，先用今天匯率估'}</span></div>`}
-        <div class="field"><span>合計</span><span class="amt">${C.isEstimated(b) ? '約 ' : ''}${money(buyTotal(b))}</span></div>
+        <div class="field"><span>賣家</span><span>${esc(nameOf('parties', b.partyId, b.partyName) || '（未填）')}</span></div>
         ${b.note ? `<div class="field col"><span>備註</span><span>${esc(b.note)}</span></div>` : ''}
       </div>
-      <div class="card"><h3>品項</h3>${items.map((i) => `<div class="item" style="cursor:default"><div class="main"><div class="t">${esc(i.name || '（未命名）')}</div><div class="s">${C.list(i.flags).map((f) => `<span class="tag warn">${f}</span>`).join('')}${i.cancelled ? '<span class="tag">已取消</span>' : ''}${esc([nameOf('groups', i.groupId), nameOf('releases', i.releaseId), optionName(i.channelId), memberNames(i)].filter(Boolean).join(' · '))}</div>${unitLine(i, cur)}</div><div class="amt">${foreign(C.itemTotal(i), cur)}</div></div>`).join('')}</div>
       ${shipCard(b)}
       ${photoStrip(b)}
-      ${fees.length ? `<div class="card"><h3>費用</h3>${fees.map((f) => `<div class="item" style="cursor:default"><div class="main"><div class="t">${esc(f.kind)} ${f.paid ? '' : '<span class="tag warn">未付</span>'}</div><div class="s">${esc(f.note || '')}</div></div><div class="amt">${f.amount ? money(f.amount) : '？'}</div>${f.paid ? '' : `<button class="btn small" data-fee-paid="${f.id}">已付</button>`}</div>`).join('')}</div>` : ''}
       <div class="btn-row">
         ${b.pending && !needTwd(b) ? '<button class="btn" data-quick="confirmed">確認無誤</button>' : ''}
         ${!b.date ? '<button class="btn" data-quick="ordered">標示已下單（今天）</button>' : ''}
@@ -1731,14 +1808,16 @@ function detailSell(id) {
   const s = idx().sells[id];
   if (!s) return '';
   return `
-    ${sheetTop(`賣 · ${s.partyName || ''}`, '關閉')}
+    ${sheetTop(s.content || '賣單', '關閉')}
     <div class="sheet-body">
       <div class="card">
-        <div class="field"><span>日期</span><span>${esc(s.date)}</span></div>
-        <div class="field"><span>內容</span><span>${esc(s.content)}</span></div>
+        <div class="field"><span>賣了什麼</span><span>${esc(joinDot(s.content || '（未填內容）', memberNames(s)))}</span></div>
         <div class="field"><span>金額</span><span class="amt in">${money(s.amount)}</span></div>
-        <div class="field"><span>收款</span><span>${esc(s.payMethod)}${s.accountId ? ' · ' + esc(nameOf('accounts', s.accountId)) : ''} · ${s.paidDate ? '已收 ' + mmdd(s.paidDate) : '未收'}</span></div>
-        <div class="field"><span>寄送</span><span>${esc(s.shipMethod || '')} · ${esc(s.shipStatus || '')}</span></div>
+        <div class="field"><span>收款</span><span>${esc(s.payMethod)}${s.accountId ? ' · ' + esc(nameOf('accounts', s.accountId)) : ''} · ${C.sellParts(s).cod ? money(C.sellParts(s).transfer) + ' ' : ''}${s.paidDate ? '已收 ' + mmdd(s.paidDate) : '未收'}</span></div>
+        ${C.sellParts(s).cod ? `<div class="field"><span>留在賣貨便收</span><span>${money(C.sellParts(s).cod)} · ${s.shipStatus === '已取貨' ? '已收' + (s.pickedDate ? ' ' + mmdd(s.pickedDate) : '') : '取貨時收'}</span></div>` : ''}
+        <div class="field"><span>寄送</span><span>${esc(joinDot(s.shipMethod, s.shipStatus, s.shippedDate && '寄件 ' + mmdd(s.shippedDate), s.pickedDate && '取件 ' + mmdd(s.pickedDate)))}</span></div>
+        <div class="field"><span>賣出日</span><span>${esc(s.date)}</span></div>
+        <div class="field"><span>買家</span><span>${esc(nameOf('parties', s.partyId, s.partyName) || '（未填）')}</span></div>
         ${s.note ? `<div class="field col"><span>備註</span><span>${esc(s.note)}</span></div>` : ''}
       </div>
       ${photoStrip(s)}
@@ -1881,7 +1960,7 @@ function editSimple(kind, id) {
    事件
    ========================================================================== */
 document.addEventListener('click', async (ev) => {
-  const t = ev.target.closest('button, [data-act], [data-tab], [data-ship-pick], [data-todo-fold]');
+  const t = ev.target.closest('button, [data-act], [data-tab], [data-ship-pick], [data-todo-fold], [data-who]');
   if (!t) return;
   const d = t.dataset;
 
@@ -1966,13 +2045,28 @@ let detailId = null;
 
 function formClick(t, d) {
   const m = form.model;
-  if (d.stage) { setStage(form.model.buy, d.stage); return refreshForm(); }
+  if (d.stage) { if (form.kind === 'sell') setSellStage(m, d.stage); else setStage(m.buy, d.stage); return refreshForm(); }
+  if (t.hasAttribute('data-who')) { form.showWho = !form.showWho; return refreshForm(); }
+  if (d.members != null) { form.openMember = form.openMember === d.members ? '' : d.members; return refreshForm(); }
+  if (d.cod) {
+    form.codOther = d.cod === 'other';
+    m.codAmount = d.cod === 'quick' ? QUICK_COD : '';
+    return refreshForm();
+  }
+  if (d.shipfee) {
+    const i = plainShipIndex();
+    form.shipOther = d.shipfee === 'other';
+    if (d.shipfee === 'none') { if (i >= 0) m.fees.splice(i, 1); return refreshForm(); }
+    const amount = d.shipfee === 'quick' ? QUICK_SHIP_FEE : '';
+    if (i >= 0) m.fees[i].amount = amount; else m.fees.unshift({ id: '', kind: '運費', amount, paid: true, paidDate: '', note: '' });
+    return refreshForm();
+  }
   if (t.hasAttribute('data-dates')) { form.showDates = !form.showDates; return refreshForm(); }
   if (t.hasAttribute('data-unknown-paid')) { const b = form.model.buy; b.paidDate = b.paidDate === C.UNKNOWN_DATE ? '' : C.UNKNOWN_DATE; return refreshForm(); }
-  if (t.hasAttribute('data-more')) { lsSet('sl.moreFields', showMore() ? '' : '1'); return refreshForm(); }
+  if (t.hasAttribute('data-more')) { lsSet(moreKey(), showMore() ? '' : '1'); return refreshForm(); }
   if (t.hasAttribute('data-add-item')) { m.items.push(emptyItem(m.items[m.items.length - 1])); return refreshForm(); }
-  if (d.delItem != null) { m.items.splice(Number(d.delItem), 1); if (!m.items.length) m.items.push(emptyItem(null)); return refreshForm(); }
-  if (t.hasAttribute('data-add-fee')) { m.fees.push({ id: '', kind: '運費', amount: '', paid: true, paidDate: '', note: '' }); return refreshForm(); }
+  if (d.delItem != null) { form.openMember = ''; m.items.splice(Number(d.delItem), 1); if (!m.items.length) m.items.push(emptyItem(null)); return refreshForm(); }
+  if (t.hasAttribute('data-add-fee')) { m.fees.push({ id: '', kind: '包手', amount: '', paid: true, paidDate: '', note: '' }); return refreshForm(); }
   if (d.delFee != null) { m.fees.splice(Number(d.delFee), 1); return refreshForm(); }
 
   if (d.member) {
@@ -2053,12 +2147,12 @@ function detailClick(t, d) {
   } else {
     const s = idx().sells[id];
     if (d.quick === 'paid') put('sells', Object.assign({}, s, { paidDate: todayStr() }));
-    if (d.quick === 'shipped') put('sells', Object.assign({}, s, { shipStatus: '已寄' }));
-    if (d.quick === 'picked') put('sells', Object.assign({}, s, { shipStatus: '已取貨', paidDate: s.paidDate || (s.payMethod === '取貨付款' ? todayStr() : s.paidDate) }));
+    if (d.quick === 'shipped') put('sells', Object.assign({}, s, { shipStatus: '已寄', shippedDate: s.shippedDate || todayStr() }));
+    if (d.quick === 'picked') put('sells', Object.assign({}, s, { shipStatus: '已取貨', pickedDate: s.pickedDate || todayStr(), paidDate: s.paidDate || (s.payMethod === '取貨付款' ? todayStr() : s.paidDate) }));
     if (d.quick === 'edit') { closeSheet('detail'); return openForm('sell', s); }
     if (d.quick === 'copy') {
       closeSheet('detail');
-      form = { kind: 'sell', editing: false, model: Object.assign({}, s, { id: '', date: todayStr(), paidDate: '', shipStatus: '未寄', createdAt: '', photoIds: '' }) };
+      form = { kind: 'sell', editing: false, model: Object.assign({}, s, { id: '', date: todayStr(), paidDate: '', shipStatus: '未寄', shippedDate: '', pickedDate: '', createdAt: '', photoIds: '' }) };
       return openSheet('form', sellFormHtml);
     }
   }

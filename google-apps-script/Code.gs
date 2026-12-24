@@ -23,7 +23,7 @@
 var SECRET = '';   // ← 改成你自己的通關密語
 
 /** 後端版本。App 設定頁會跟自己的版本並排顯示，用來確認有沒有真的重新部署。 */
-var API_VERSION = 'v5';
+var API_VERSION = 'v6';
 
 /* ==========================================================================
    資料表定義：欄位順序＝試算表欄位順序
@@ -166,7 +166,11 @@ var SHEETS = {
       { key: 'shipStatus', header: '寄送狀態', type: 'text' },
       { key: 'note', header: '備註', type: 'text', width: 200 },
       { key: 'createdAt', header: '建立時間', type: 'text' },
-      { key: 'photoIds', header: '照片', type: 'text', width: 200 }
+      { key: 'photoIds', header: '照片', type: 'text', width: 200 },
+      // 金額裡面有多少是留在賣貨便、買家取貨時才付的；其餘是匯款
+      { key: 'codAmount', header: '留在賣貨便收', type: 'number' },
+      { key: 'shippedDate', header: '寄件日', type: 'date' },
+      { key: 'pickedDate', header: '取件日', type: 'date' }
     ]
   },
   expenses: {
