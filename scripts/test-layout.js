@@ -121,7 +121,9 @@ function scan() {
 
       const pages = [
         ['首頁', async () => page.click('[data-tab="home"]')],
+        ['首頁-收合一組', async () => page.click('[data-todo-fold="還沒到貨"]')],
         ['記一筆-買單', async () => { await page.click('[data-tab="add"]'); await page.click('[data-addkind="buy"]'); }],
+        ['記一筆-買單-更多欄位與日期展開', async () => { await page.click('[data-more]'); await page.click('[data-dates]'); }],
         ['記一筆-賣家搜尋清單開著', async () => { await page.click('[data-tab="add"]'); await page.click('[data-addkind="buy"]'); await page.click('[data-pcombo="buy.partyId"]'); }],
         ['記一筆-賣單', async () => { await page.click('[data-addkind="sell"]'); }],
         ['記一筆-花費', async () => { await page.click('[data-addkind="expense"]'); }],

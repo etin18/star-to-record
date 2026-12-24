@@ -102,6 +102,13 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
   check('首頁有整單二補提醒（試算表裡的舊名稱「後補款」自動換成新名字）', t.includes('整單二補還沒付') && !t.includes('後補款'));
   check('首頁有買家還沒匯款、還沒寄', t.includes('買家還沒匯款') && t.includes('還沒寄'));
   check('首頁有待確認（外幣實付台幣沒填）', t.includes('待確認'));
+  await page.click('[data-todo-fold="待確認"]');
+  check('點「待確認」標題可以收合，只剩標題和數字', await page.evaluate(() => { const h = document.querySelector('[data-todo-fold="待確認"]'); const c = h.parentElement; return c.classList.contains('folded') && c.querySelectorAll('.item').length === 0 && h.textContent.includes('1'); }));
+  await page.reload();
+  await page.waitForSelector('#view .card');
+  check('收合狀態會記住，其他組不受影響', await page.evaluate(() => document.querySelector('[data-todo-fold="待確認"]').parentElement.classList.contains('folded') && !document.querySelector('[data-todo-fold="還沒付"]').parentElement.classList.contains('folded')));
+  await page.click('[data-todo-fold="待確認"]');
+  check('再點一次就展開', await page.evaluate(() => document.querySelector('[data-todo-fold="待確認"]').parentElement.querySelectorAll('.item').length === 1));
   check('首頁「還沒付」那一列含一起付的運費（250＋38），跟待付對得起來', /簽售卡 1\.0[\s\S]{0,60}\$288/.test(t));
   check('首頁的韓元單沒填實付台幣：用匯率估成「約 $1,550」，不會把 ₩62,000 當台幣', t.includes('約 $1,550') && !t.includes('$62,000'));
 
@@ -117,7 +124,7 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
 
   /* ----- 記買單：從頭填一張 ----- */
   await page.click('[data-tab="add"]');
-  await page.waitForSelector('[data-path="buy.date"]');
+  await page.waitForSelector('[data-pcombo="buy.partyId"]');
   await shot('03-記買單');
   // 賣家：打字搜尋
   await page.click('[data-pcombo="buy.partyId"]');
@@ -135,22 +142,37 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
   await page.click('[data-pcombo="buy.partyId"]');
   await page.keyboard.type('賣家小');
   await page.click('.cb-opt:not(.cb-new)');
+  // 精簡版：較少用的欄位平常收起來
+  check('買單表單平常只有常用欄位（沒有喊單日、幣別、多付二補、標記、費用、備註）', await page.evaluate(() =>
+    ['buy.callDate', 'buy.currency', 'items.0.extra', 'buy.note'].every((p) => !document.querySelector(`#view [data-path="${p}"]`))
+    && !document.querySelector('#view [data-flag]') && !document.querySelector('#view [data-add-fee]')));
+  check('通路沿用上一張的值，有值所以照樣顯示', await page.evaluate(() => !!document.querySelector('#view [data-path="items.0.channelId"]')));
+  check('進度一排：喊單、已下單、已付款、已到貨，新單停在「已下單」', await page.evaluate(() =>
+    [...document.querySelectorAll('#view [data-stage]')].map((b) => b.textContent).join(',') === '喊單,已下單,已付款,已到貨'
+    && document.querySelector('#view [data-stage].on').dataset.stage === 'ordered'));
   await page.selectOption('[data-paycombo="buy"]', '匯款:a1');
-  await page.check('[data-paidchk]');
+  await page.click('[data-stage="paid"]');
+  check('點「已付款」，付款日自動填今天', await page.evaluate(() => /^付款 /.test(document.querySelector('.stage-dates span').textContent.split(' · ').find((x) => x.startsWith('付款')) || '')));
   await page.selectOption('[data-relcombo="0"]', 'r:r1');
   await page.click('[data-member="0:m1"]');
   await page.click('[data-member="0:m2"]');
+  check('品項名稱沒填時，提示會用「成員」當名稱', (await page.getAttribute('[data-path="items.0.name"]', 'placeholder')).includes('成員甲+成員乙'));
   await page.fill('[data-path="items.0.name"]', '簽售卡 2.0');
   await page.fill('[data-path="items.0.price"]', '150');
+  await page.click('[data-more]');
+  check('按「更多欄位」，通路、多付二補、標記、費用、備註都出來', await page.evaluate(() =>
+    ['items.0.channelId', 'items.0.extra', 'buy.note', 'buy.currency'].every((p) => !!document.querySelector(`#view [data-path="${p}"]`)) && !!document.querySelector('#view [data-flag]')));
   await page.click('[data-flag="0:多帶"]');
   const label = await page.textContent('button.btn[data-save]');
   check('合計跟著算（兩位成員、數量自動 2 → 300）', label.includes('300'));
   await page.click('[data-add-item]');
   check('新增一行會帶入上一行的回歸', (await page.inputValue('[data-relcombo="1"]')) === 'r:r1');
   await page.click('[data-del-item="1"]');
-  // 喊單日：還沒下單，只有喊單日
-  await page.click('[data-no-order]');
-  check('按「還沒下單」，下單日清空', (await page.inputValue('[data-path="buy.date"]')) === '');
+  // 往回點「喊單」：只有喊單日，下單日、付款日清掉
+  await page.click('[data-stage="called"]');
+  check('往回點「喊單」，下單日和付款日清掉', await page.evaluate(() => { const b = window.__sl.state.data && document.querySelector('.stage-dates span').textContent; return b.startsWith('喊單 ') && !b.includes('下單 ') && !b.includes('付款'); }));
+  await page.click('[data-dates]');
+  check('「改日期」打開後可以改喊單日、預計到貨', await page.evaluate(() => !!document.querySelector('#view [data-path="buy.callDate"]') && !!document.querySelector('#view [data-path="buy.expectedMonth"]') && !document.querySelector('#view [data-path="buy.date"]')));
   await page.fill('[data-path="buy.callDate"]', '2026-10-01');
   // 多付、二補：每一張多 30 和 70 → (150+30+70)×2 ＝ 500
   await page.fill('[data-path="items.0.extra"]', '30');
@@ -218,7 +240,9 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
   check('取消的那張詳細頁寫「這張取消了，不分運費」', (await text()).includes('這張取消了，不分運費'));
   // 恢復成已到：又變回平分
   await page.click('[data-quick="edit"]');
-  await page.selectOption('.sheet [data-path="buy.arrival"]', '已到');
+  check('已取消的單打開編輯，看得到「這張單已取消」', await page.isChecked('.sheet [data-cancel-buy]'));
+  await page.uncheck('.sheet [data-cancel-buy]');
+  check('取消掉勾後，進度回到「已到貨」', await page.evaluate(() => document.querySelector('.sheet [data-stage].on').dataset.stage === 'arrived'));
   await page.click('.sheet [data-save]');
   check('取消的單恢復後，運費又變回 20、20', await page.evaluate(() => window.__sl.state.data.buyFees.filter((f) => f.shipId).map((f) => f.amount).join(',') === '20,20'));
   await page.click('[data-tab="history"]');
@@ -543,6 +567,30 @@ const check = (name, ok) => { checks.push([name, ok]); console.log(ok ? '  ✓' 
   await page4.click('[data-addkind="trinket"]');
   check('舊後端時 ㄒㄈㄨ 表單提醒要先更新、沒有存的按鈕', (await page4.evaluate(() => document.body.innerText)).includes('後端還沒更新') && (await page4.locator('#view button.btn[data-save]').count()) === 0);
   await ctx4.close();
+
+  /* ----- 台幣單被勾了待確認（從舊表格匯入的）：要看得懂原因、也要能取消 ----- */
+  const ctx5 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await stubRates(ctx5);
+  const page5 = await ctx5.newPage();
+  page5.on('pageerror', (e) => errors.push('[待確認頁] ' + String(e)));
+  const seed5 = Object.assign({}, SEED, { buys: SEED.buys.map((b) => (b.id === 'b4' ? Object.assign({}, b, { pending: true }) : b)) });
+  await page5.addInitScript((sd) => { if (!localStorage.getItem('sl.data')) localStorage.setItem('sl.data', JSON.stringify(sd)); }, seed5);
+  await page5.goto(BASE);
+  await page5.waitForSelector('[data-todo-fold="待確認"]');
+  const pend5 = () => page5.evaluate(() => { const h = document.querySelector('[data-todo-fold="待確認"]'); return h ? h.parentElement.innerText : ''; });
+  check('台幣單的待確認寫「金額或日期待確認」，外幣單才寫實付台幣還沒填', (await pend5()).includes('金額或日期待確認') && (await pend5()).includes('實付台幣還沒填 · 韓元單') && !(await pend5()).includes('台幣單'));
+  const row5 = page5.locator('.card.todo', { has: page5.locator('[data-todo-fold="待確認"]') }).locator('.item', { hasText: '金額或日期待確認' });
+  await row5.click();
+  await page5.click('[data-quick="edit"]');
+  check('台幣單有勾待確認時，編輯頁看得到勾選框', (await page5.locator('[data-path="buy.pending"]').count()) === 1);
+  await page5.reload();
+  await page5.waitForSelector('[data-todo-fold="待確認"]');
+  await row5.click();
+  await page5.waitForSelector('[data-quick="confirmed"]');
+  await page5.screenshot({ path: path.join(OUT, '待確認-確認無誤.png') });
+  await page5.click('[data-quick="confirmed"]');
+  check('按「確認無誤」後就不在待確認，外幣單還在', await page5.evaluate(() => !window.__sl.state.data.buys.find((b) => b.id === 'b4').pending) && !(await pend5()).includes('金額或日期待確認') && (await pend5()).includes('實付台幣還沒填'));
+  await ctx5.close();
 
   console.log('\nconsole 錯誤：', errors.length ? '\n' + errors.join('\n') : '無');
   const failed = checks.filter((c) => !c[1]);
